@@ -94,25 +94,54 @@ export default {
         return new Response(v, { headers: baseHeaders({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60" }) });
       }
 
-      return new Response("TON Pixel Forge", { status: 200, headers: { "Content-Type": "text/plain" } });
+      return jsonResp({ error: "not found" }, 404);
     }
 
     if (request.method === "POST" && path === "/mint") {
       let body;
       try { body = await request.json(); } catch (e) { return jsonResp({ error: "bad json" }, 400); }
-      const collId = String(body.collId || "").replace(/[^a-z0-9]/g, "");
-      const index = parseInt(body.index, 10);
-      if (!collId || isNaN(index) || index < 0) return jsonResp({ error: "bad collId or index" }, 400);
-      if (!body.gif || typeof body.gif !== "string" || body.gif.length > 14000000) {
-        return jsonResp({ error: "gif missing or too large" }, 400);
+      if (!body || typeof body !== "object") return jsonResp({ error: "bad json" }, 400);
+      // collId is minted by the app as 10 chars of [a-z0-9]; reject
+      // anything else instead of silently stripping characters (which
+      // could alias two different ids onto one collection).
+      const collId = body.collId;
+      if (typeof collId !== "string" || !/^[a-z0-9]{4,32}$/.test(collId)) {
+        return jsonResp({ error: "bad collId" }, 400);
       }
+      // Integer index only: parseInt("1abc") used to land on index 1.
+      const index = body.index;
+      if (!Number.isInteger(index) || index < 0 || index > 100000) {
+        return jsonResp({ error: "bad index" }, 400);
+      }
+      // Real GIF only (base64 "R0lGODdh"/"R0lGODlh" = GIF87a/GIF89a),
+      // strict base64 charset, ~6 MB decoded cap (app GIFs are ~600 KB).
+      // This endpoint is unauthenticated by design (see README); strict
+      // validation at least keeps arbitrary blobs out of KV, where they
+      // would be served back as image/gif with a 1-year immutable cache.
+      if (typeof body.gif !== "string" || body.gif.length > 8000000 ||
+          !/^R0lGOD[ld]h[A-Za-z0-9+/]*={0,2}$/.test(body.gif)) {
+        return jsonResp({ error: "gif missing, not a GIF, or too large" }, 400);
+      }
+      const royaltyRaw = Number(body.royalty);
+      const royalty = Number.isFinite(royaltyRaw)
+        ? Math.max(0, Math.min(30, royaltyRaw)) : 0;
+      const attributes = (Array.isArray(body.attributes) ? body.attributes : [])
+        .filter(a => a && typeof a === "object" && a.trait_type != null && a.value != null)
+        .slice(0, 20)
+        .map(a => ({
+          trait_type: String(a.trait_type).slice(0, 64),
+          value: String(a.value).slice(0, 128)
+        }));
 
       const itemMeta = {
         name: String(body.name || "Pixel Forge NFT").slice(0, 80),
-        description: String(body.collectionDesc || "Animated pixel art minted on TON"),
+        description: String(body.collectionDesc || "Animated pixel art minted on TON").slice(0, 500),
         image: origin + "/meta/" + collId + "/" + index + ".gif",
-        attributes: Array.isArray(body.attributes) ? body.attributes.slice(0, 20) : [],
-        royalty: { royalty_percent: Number(body.royalty) || 0, royalty_address: body.owner || "" }
+        attributes: attributes,
+        royalty: {
+          royalty_percent: royalty,
+          royalty_address: typeof body.owner === "string" ? body.owner.slice(0, 128) : ""
+        }
       };
       await env.FORGE_KV.put("meta:" + collId + ":" + index, JSON.stringify(itemMeta));
       await env.FORGE_KV.put("gif:" + collId + ":" + index, body.gif);
@@ -120,8 +149,8 @@ export default {
       let collMeta = await env.FORGE_KV.get("meta:" + collId + ":collection");
       if (!collMeta) {
         collMeta = JSON.stringify({
-          name: String(body.collectionName || "Pixel Forge Collection"),
-          description: String(body.collectionDesc || "Animated pixel art minted on TON"),
+          name: String(body.collectionName || "Pixel Forge Collection").slice(0, 80),
+          description: String(body.collectionDesc || "Animated pixel art minted on TON").slice(0, 500),
           image: origin + "/icon.png",
           cover_image: origin + "/icon.png",
           social_links: []
