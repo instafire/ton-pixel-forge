@@ -39,10 +39,18 @@ function toast(msg, kind) {
   setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 7000);
 }
 
-function setStatus(msg, cls) {
+function setStatus(msg, cls, html) {
   var el = $('mint-status');
-  el.textContent = msg || '';
+  // Default is textContent (user/error strings stay inert). html=true is
+  // only for the success messages below, whose dynamic parts are an
+  // escapeHtml()'d name and link() URLs built from contract addresses.
+  if (html) el.innerHTML = msg || '';
+  else el.textContent = msg || '';
   el.className = 'mint-status' + (cls ? ' ' + cls : '');
+}
+
+function sleep(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
 function randId() {
@@ -322,7 +330,7 @@ function generateSet() {
   while (generatedSet.length < size && i < size * 40) {
     var t = art.randomTraits({}, (base + i * 7919) >>> 0);
     i++;
-    var key = t.symbol + '/' + t.backdrop + '/' + t.palette + '/' + t.anim + '/' + t.effect;
+    var key = [t.item, t.backdrop, t.model, t.symbol, t.anim, t.effect].join('/');
     if (used[key]) continue;
     used[key] = 1;
     generatedSet.push({ traits: t, name: art.traitName(t), rarity: art.rarityOf(t) });
@@ -391,7 +399,7 @@ function updateBatchButton() {
 
 /* ---------------- minting ---------------- */
 
-async function uploadPiece(coll, index, traits, name, gifB64) {
+async function uploadPiece(coll, index, traits, name, gifB64, owner) {
   var attributes = [
     { trait_type: 'Model', value: traitDisplay('model', traits.model) },
     { trait_type: 'Backdrop', value: traitDisplay('backdrop', traits.backdrop) },
@@ -406,7 +414,8 @@ async function uploadPiece(coll, index, traits, name, gifB64) {
     body: JSON.stringify({
       collId: coll.id, index: index, name: name, gif: gifB64,
       attributes: attributes, collectionName: coll.name,
-      collectionDesc: coll.desc, royalty: coll.royalty
+      collectionDesc: coll.desc, royalty: coll.royalty,
+      owner: owner || ''
     })
   });
   if (!res.ok) throw new Error('Artwork upload failed (HTTP ' + res.status + ')');
@@ -464,7 +473,7 @@ async function mintSingle() {
       (aiState.gifB64 && aiState.name ? aiState.name : (art.traitName(currentTraits) + ' #' + index));
 
     setStatus('Uploading artwork to metadata host…', 'busy');
-    await uploadPiece(coll, index, currentTraits, nftName, gifB64);
+    await uploadPiece(coll, index, currentTraits, nftName, gifB64, owner.toString());
 
     setStatus('Sending mint transaction (~0.08 TON)…', 'busy');
     var body = mintBodyCell(owner, index, coreLib.toNano('0.05'));
@@ -480,7 +489,7 @@ async function mintSingle() {
     var itemAddr = nftItemAddress(coll.address, index).toString();
     setStatus('Mint sent! ' + escapeHtml(nftName) + ' is on its way. View: ' +
       link(EXPLORER + '/' + itemAddr, 'tonviewer') + ' · ' +
-      link(GEMS_BASE + '/collection/' + coll.address, 'getgems collection'), 'ok');
+      link(GEMS_BASE + '/collection/' + coll.address, 'getgems collection'), 'ok', true);
     toast('Mint transaction sent — check tonviewer in a few seconds', 'ok');
   } catch (e) {
     var msg = (e && e.message) ? e.message : String(e);
@@ -531,7 +540,7 @@ async function mintBatch() {
       var nm = g.name + ' #' + idx;
       setStatus('Uploading ' + (u + 1) + '/' + idxs.length + ': ' + nm + '…', 'busy');
       var gif2 = await art.encodeGif(g.traits);
-      await uploadPiece(coll, idx, g.traits, nm, bytesToB64(gif2));
+      await uploadPiece(coll, idx, g.traits, nm, bytesToB64(gif2), owner.toString());
     }
 
     setStatus('Sending batch mint (' + idxs.length + ' NFTs)…', 'busy');
@@ -545,7 +554,7 @@ async function mintBatch() {
 
     coll.nextIndex += idxs.length;
     saveCollections();
-    setStatus('Batch of ' + idxs.length + ' minted! View: ' + link(EXPLORER + '/' + coll.address, 'tonviewer') + ' · ' + link(GEMS_BASE + '/collection/' + coll.address, 'getgems'), 'ok');
+    setStatus('Batch of ' + idxs.length + ' minted! View: ' + link(EXPLORER + '/' + coll.address, 'tonviewer') + ' · ' + link(GEMS_BASE + '/collection/' + coll.address, 'getgems'), 'ok', true);
     selectedItems = {};
     renderStudio();
   } catch (e) {
