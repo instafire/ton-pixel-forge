@@ -46,6 +46,11 @@ function loadApp() {
     ' sleep: typeof sleep !== "undefined" ? sleep : undefined,' +
     ' setStatus: setStatus, generateSet: generateSet,' +
     ' uploadPiece: uploadPiece,' +
+    ' clearAiArt: typeof clearAiArt !== "undefined" ? clearAiArt : undefined,' +
+    ' reroll: typeof reroll !== "undefined" ? reroll : undefined,' +
+    ' aiAttributes: typeof aiAttributes !== "undefined" ? aiAttributes : undefined,' +
+    ' forgeAttributes: typeof forgeAttributes !== "undefined" ? forgeAttributes : undefined,' +
+    ' getAiState: function () { return aiState; },' +
     ' getSet: function () { return generatedSet; } };';
   vm.runInContext(src + shim, sandbox);
   return { api: sandbox.__api, elements, sandbox };
@@ -86,6 +91,48 @@ test('setStatus renders links only when html=true, text otherwise', () => {
   assert.match(elements['mint-status'].innerHTML, /<a href=/);
   api.setStatus('<b>error text</b>', 'err');
   assert.strictEqual(elements['mint-status'].textContent, '<b>error text</b>');
+});
+
+test('clearAiArt disarms the AI GIF and hides the indicator', () => {
+  const { api, elements } = loadApp();
+  api.getAiState().gifB64 = 'R0lGODlh';
+  api.clearAiArt();
+  assert.strictEqual(api.getAiState().gifB64, null);
+  assert.strictEqual(elements['ai-armed'].style.display, 'none');
+});
+
+test('reroll clears a stale AI GIF (new forge art must not reuse it)', () => {
+  const { api } = loadApp();
+  api.getAiState().gifB64 = 'R0lGODlh';
+  api.reroll();
+  assert.strictEqual(api.getAiState().gifB64, null);
+});
+
+test('aiAttributes describe the AI piece, forgeAttributes the traits', () => {
+  const { api } = loadApp();
+  api.getAiState().name = 'a neon crown';
+  const ai = api.aiAttributes();
+  // vm-realm objects: compare via JSON, not deepStrictEqual prototypes.
+  assert.strictEqual(JSON.stringify(ai[0]), JSON.stringify({ trait_type: 'Source', value: 'AI Studio' }));
+  assert.ok(ai.some((a) => a.trait_type === 'Prompt' && a.value === 'a neon crown'));
+  const traits = { item: 'gem', backdrop: 'black', model: 'nebula', symbol: 'star', anim: 'float', effect: 'none' };
+  const forge = api.forgeAttributes(traits);
+  assert.strictEqual(forge.length, 6);
+  assert.ok(forge.some((a) => a.trait_type === 'Item'));
+});
+
+test('uploadPiece uses caller-supplied (AI) attributes when given', async () => {
+  const { api, sandbox } = loadApp();
+  let sent = null;
+  sandbox.fetch = async (url, opts) => {
+    sent = { url, body: JSON.parse(opts.body) };
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const traits = { item: 'gem', backdrop: 'black', model: 'nebula', symbol: 'star', anim: 'float', effect: 'none' };
+  const coll = { id: 'abc123xyz0', name: 'C', desc: 'D', royalty: 5 };
+  const attrs = [{ trait_type: 'Source', value: 'AI Studio' }];
+  await api.uploadPiece(coll, 0, traits, 'AI piece #0', 'R0lGODlh', 'EQowner', attrs);
+  assert.strictEqual(JSON.stringify(sent.body.attributes), JSON.stringify(attrs));
 });
 
 test('uploadPiece sends the owner so royalty_address is not empty', async () => {
