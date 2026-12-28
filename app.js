@@ -245,6 +245,9 @@ function initTabs() {
       var panes = document.querySelectorAll('.tabpane');
       for (var k = 0; k < panes.length; k++) panes[k].classList.remove('active');
       $('tab-' + name).classList.add('active');
+      // The preview animation only runs while the Forge tab is visible;
+      // it was burning cycles on every other tab.
+      if (name === 'forge') startPreview(); else stopPreview();
     });
   }
 }
