@@ -53,6 +53,9 @@ function loadApp() {
     ' aiBuildBody: typeof aiBuildBody !== "undefined" ? aiBuildBody : undefined,' +
     ' escapeJsonString: typeof escapeJsonString !== "undefined" ? escapeJsonString : undefined,' +
     ' aiPickImageValue: typeof aiPickImageValue !== "undefined" ? aiPickImageValue : undefined,' +
+    ' startPreview: typeof startPreview !== "undefined" ? startPreview : undefined,' +
+    ' stopPreview: typeof stopPreview !== "undefined" ? stopPreview : undefined,' +
+    ' getPreviewTimer: function () { return previewTimer; },' +
     ' getAiState: function () { return aiState; },' +
     ' getSet: function () { return generatedSet; } };';
   vm.runInContext(src + shim, sandbox);
@@ -155,6 +158,20 @@ test('aiPickImageValue accepts both data[0].url and data[0].b64_json', () => {
   assert.strictEqual(api.aiPickImageValue({ data: [{ b64_json: 'QUJD' }] }, 'data[0].url'), 'QUJD');
   assert.strictEqual(api.aiPickImageValue({ data: [{ url: 'https://x/i.png' }] }, 'data[0].b64_json'), 'https://x/i.png');
   assert.strictEqual(api.aiPickImageValue({ data: [{}] }, 'data[0].url'), null);
+});
+
+test('preview timer starts and stops (tab switching pauses it)', () => {
+  const { api, sandbox, elements } = loadApp();
+  sandbox.setInterval = setInterval;
+  sandbox.clearInterval = clearInterval;
+  elements['preview-canvas'] = {
+    getContext: () => ({ save() {}, setTransform() {}, clearRect() {}, restore() {} }),
+  };
+  assert.strictEqual(api.getPreviewTimer(), null);
+  api.startPreview();
+  assert.notStrictEqual(api.getPreviewTimer(), null);
+  api.stopPreview();
+  assert.strictEqual(api.getPreviewTimer(), null);
 });
 
 test('uploadPiece sends the owner so royalty_address is not empty', async () => {
