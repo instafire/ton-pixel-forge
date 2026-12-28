@@ -286,6 +286,9 @@ function renderTraits() {
 }
 
 function reroll() {
+  // New forge art replaces whatever the preview showed — a stale AI GIF
+  // must not silently ride along onto the next mint.
+  clearAiArt();
   currentTraits = art.randomTraits(locked);
   updateArtMeta();
   renderTraits();
@@ -399,8 +402,8 @@ function updateBatchButton() {
 
 /* ---------------- minting ---------------- */
 
-async function uploadPiece(coll, index, traits, name, gifB64, owner) {
-  var attributes = [
+function forgeAttributes(traits) {
+  return [
     { trait_type: 'Model', value: traitDisplay('model', traits.model) },
     { trait_type: 'Backdrop', value: traitDisplay('backdrop', traits.backdrop) },
     { trait_type: 'Symbol', value: traitDisplay('symbol', traits.symbol) },
@@ -408,6 +411,20 @@ async function uploadPiece(coll, index, traits, name, gifB64, owner) {
     { trait_type: 'Animation', value: traitDisplay('anim', traits.anim) },
     { trait_type: 'Effect', value: traitDisplay('effect', traits.effect) }
   ];
+}
+
+function aiAttributes() {
+  // When the minted artwork is the AI piece, the metadata must describe
+  // that piece — not the forge traits it replaced.
+  return [
+    { trait_type: 'Source', value: 'AI Studio' },
+    { trait_type: 'Prompt', value: aiState.name || '' },
+    { trait_type: 'Artwork', value: 'AI-generated animated GIF' }
+  ];
+}
+
+async function uploadPiece(coll, index, traits, name, gifB64, owner, attributes) {
+  if (!attributes) attributes = forgeAttributes(traits);
   var res = await fetch(WORKER_BASE + '/mint', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -446,7 +463,8 @@ async function mintSingle() {
 
     setStatus('Preparing artwork…', 'busy');
     var gifB64;
-    if (aiState.gifB64) {
+    var usedAiArt = !!aiState.gifB64;
+    if (usedAiArt) {
       gifB64 = aiState.gifB64;
     } else {
       gifB64 = bytesToB64(await art.encodeGif(currentTraits));
@@ -473,7 +491,8 @@ async function mintSingle() {
       (aiState.gifB64 && aiState.name ? aiState.name : (art.traitName(currentTraits) + ' #' + index));
 
     setStatus('Uploading artwork to metadata host…', 'busy');
-    await uploadPiece(coll, index, currentTraits, nftName, gifB64, owner.toString());
+    await uploadPiece(coll, index, currentTraits, nftName, gifB64, owner.toString(),
+      usedAiArt ? aiAttributes() : undefined);
 
     setStatus('Sending mint transaction (~0.08 TON)…', 'busy');
     var body = mintBodyCell(owner, index, coreLib.toNano('0.05'));
@@ -485,6 +504,10 @@ async function mintSingle() {
 
     coll.nextIndex = index + 1;
     saveCollections();
+
+    // The AI artwork is spent: clear it so the next single mint uses the
+    // forge traits again instead of silently re-minting the same AI piece.
+    if (usedAiArt) clearAiArt();
 
     var itemAddr = nftItemAddress(coll.address, index).toString();
     setStatus('Mint sent! ' + escapeHtml(nftName) + ' is on its way. View: ' +
@@ -587,6 +610,17 @@ async function downloadGif() {
 
 var aiState = { image: null, name: '', gifB64: null };
 var _gifencLib = null;
+
+function updateAiArmedIndicator() {
+  var el = $('ai-armed');
+  if (!el) return;
+  el.style.display = aiState.gifB64 ? '' : 'none';
+}
+
+function clearAiArt() {
+  aiState.gifB64 = null;
+  updateAiArmedIndicator();
+}
 
 function aiStatus(msg, cls) {
   var el = $('ai-status');
@@ -720,6 +754,8 @@ async function aiGenerate() {
     });
     aiState.image = img;
     aiState.name = prompt.slice(0, 40);
+    // A new source image invalidates any GIF animated from the old one.
+    clearAiArt();
     $('ai-preview').src = src;
     aiStatus('Image ready. Now pick a motion and hit "Animate → GIF".', 'ok');
   } catch (e) {
@@ -790,6 +826,7 @@ async function aiAnimate() {
     gif.finish();
     var bytes = gif.bytes();
     aiState.gifB64 = bytesToB64(gif.bytes());
+    updateAiArmedIndicator();
     aiStatus('Animated GIF ready (' + Math.round(gif.bytes().length / 1024) + ' KB). Open Forge and MINT — this artwork will be used.', 'ok');
   } catch (e) {
     aiStatus('Animate failed: ' + ((e && e.message) || e), 'err');
@@ -812,6 +849,11 @@ function wireButtons() {
   $('btn-mint').addEventListener('click', mintSingle);
   $('btn-generate').addEventListener('click', generateSet);
   $('btn-mint-batch').addEventListener('click', mintBatch);
+  var clearBtn = $('btn-clear-ai');
+  if (clearBtn) clearBtn.addEventListener('click', function () {
+    clearAiArt();
+    toast('AI artwork cleared — next mint uses the forge traits', 'ok');
+  });
   aiInit();
 }
 
