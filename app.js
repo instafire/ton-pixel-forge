@@ -698,6 +698,36 @@ function aiLoadConfig() {
   return false;
 }
 
+function escapeJsonString(s) {
+  // Escape a value for substitution INSIDE a quoted JSON string:
+  // JSON.stringify adds the surrounding quotes, so strip them.
+  return JSON.stringify(String(s == null ? '' : s)).slice(1, -1);
+}
+
+function aiBuildBody(template, prompt, apiKey) {
+  // Prompt/key land inside JSON string literals in the template — raw
+  // substitution let a quote or backslash in the prompt produce invalid
+  // JSON. Escape both for the JSON context. (Header values are plain
+  // text, not JSON, and keep raw substitution.)
+  return template.split('{{PROMPT}}').join(escapeJsonString(prompt))
+    .split('{{KEY}}').join(escapeJsonString(apiKey));
+}
+
+function aiPickImageValue(data, path) {
+  // Resolve the configured response path; image APIs disagree on shape —
+  // OpenAI's gpt-image-1 returns data[0].b64_json while dall-e returns
+  // data[0].url — so fall back between the sibling fields gracefully.
+  var val = aiResolvePath(data, path || 'url');
+  if (val) return val;
+  var candidates = ['data[0].url', 'data[0].b64_json', 'url', 'b64_json', 'image', 'output'];
+  for (var i = 0; i < candidates.length; i++) {
+    if (candidates[i] === path) continue;
+    val = aiResolvePath(data, candidates[i]);
+    if (val) return val;
+  }
+  return null;
+}
+
 function aiResolvePath(obj, path) {
   if (!path) return null;
   var parts = path.replace(/\[(\d+)\]/g, '.$1').split('.');
@@ -714,7 +744,7 @@ async function aiGenerate() {
     var cfg = aiGetConfig();
     if (!cfg.endpoint) { aiStatus('Enter an endpoint URL first (or pick the Demo preset).', 'err'); return; }
     var prompt = $('ai-prompt').value.trim() || 'A glossy royal crown jewel on deep velvet, golden sparkles, premium collectible render, centered, dark background';
-    var bodyStr = cfg.template.split('{{PROMPT}}').join(prompt).split('{{KEY}}').join(cfg.apiKey);
+    var bodyStr = aiBuildBody(cfg.template, prompt, cfg.apiKey);
     var headers = { 'Content-Type': 'application/json' };
     if (cfg.headerName) headers[cfg.headerName] = cfg.headerValue.split('{{KEY}}').join(cfg.apiKey);
 
@@ -737,8 +767,8 @@ async function aiGenerate() {
       src = URL.createObjectURL(await resp.blob());
     } else {
       var data = await resp.json();
-      var val = aiResolvePath(data, cfg.responsePath || 'url');
-      if (!val) { aiStatus('Could not find image at response path "' + (cfg.responsePath || 'url') + '".', 'err'); return; }
+      var val = aiPickImageValue(data, cfg.responsePath || 'url');
+      if (!val) { aiStatus('Could not find image at response path "' + (cfg.responsePath || 'url') + '" (also tried url/b64_json fallbacks).', 'err'); return; }
       if (String(val).indexOf('http') === 0) {
         src = val;
       } else {
