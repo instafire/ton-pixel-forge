@@ -50,6 +50,9 @@ function loadApp() {
     ' reroll: typeof reroll !== "undefined" ? reroll : undefined,' +
     ' aiAttributes: typeof aiAttributes !== "undefined" ? aiAttributes : undefined,' +
     ' forgeAttributes: typeof forgeAttributes !== "undefined" ? forgeAttributes : undefined,' +
+    ' aiBuildBody: typeof aiBuildBody !== "undefined" ? aiBuildBody : undefined,' +
+    ' escapeJsonString: typeof escapeJsonString !== "undefined" ? escapeJsonString : undefined,' +
+    ' aiPickImageValue: typeof aiPickImageValue !== "undefined" ? aiPickImageValue : undefined,' +
     ' getAiState: function () { return aiState; },' +
     ' getSet: function () { return generatedSet; } };';
   vm.runInContext(src + shim, sandbox);
@@ -133,6 +136,25 @@ test('uploadPiece uses caller-supplied (AI) attributes when given', async () => 
   const attrs = [{ trait_type: 'Source', value: 'AI Studio' }];
   await api.uploadPiece(coll, 0, traits, 'AI piece #0', 'R0lGODlh', 'EQowner', attrs);
   assert.strictEqual(JSON.stringify(sent.body.attributes), JSON.stringify(attrs));
+});
+
+test('aiBuildBody JSON-escapes prompt and key inside the template', () => {
+  const { api } = loadApp();
+  const tpl = '{"model": "gpt-image-1", "prompt": "{{PROMPT}}", "key": "{{KEY}}"}';
+  const body = api.aiBuildBody(tpl, 'a "quoted" \\ crown\nline2', 'sk-"x"\\y');
+  const parsed = JSON.parse(body); // must be valid JSON
+  assert.strictEqual(parsed.prompt, 'a "quoted" \\ crown\nline2');
+  assert.strictEqual(parsed.key, 'sk-"x"\\y');
+  assert.strictEqual(api.escapeJsonString('a"b\\c'), 'a\\"b\\\\c');
+});
+
+test('aiPickImageValue accepts both data[0].url and data[0].b64_json', () => {
+  const { api } = loadApp();
+  assert.strictEqual(api.aiPickImageValue({ data: [{ url: 'https://x/i.png' }] }, 'data[0].url'), 'https://x/i.png');
+  // gpt-image-1 shape: configured path says .url, payload carries b64_json
+  assert.strictEqual(api.aiPickImageValue({ data: [{ b64_json: 'QUJD' }] }, 'data[0].url'), 'QUJD');
+  assert.strictEqual(api.aiPickImageValue({ data: [{ url: 'https://x/i.png' }] }, 'data[0].b64_json'), 'https://x/i.png');
+  assert.strictEqual(api.aiPickImageValue({ data: [{}] }, 'data[0].url'), null);
 });
 
 test('uploadPiece sends the owner so royalty_address is not empty', async () => {
